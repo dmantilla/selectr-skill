@@ -10,6 +10,7 @@ Every object in the base schema is closed: **unknown properties are errors** (`u
 {
   "format": "selectr-schema",        // req, exactly this
   "version": 2,                      // req, exactly 2
+  "engine": "mysql",                 // optional: "postgres" (the default when absent) or "mysql"
   "name": "Shop",                    // req, non-empty; shown in the header, used for file names
   "description": "...",
   "generatedAt": "2026-10-29T09:33:00Z",              // informational
@@ -24,6 +25,10 @@ Every object in the base schema is closed: **unknown properties are errors** (`u
 ```
 
 `generatedAt`, `generator` and `sources` are not read at runtime.
+
+### Engine
+
+`engine` records which database engine the schema was written for: `"postgres"` or `"mysql"`. A base without it is a PostgreSQL schema, and the merged `Model` always carries it (`model.engine`, `"postgres"` by default). The generator skill writes PostgreSQL schemas only, so it never sets `engine`. MySQL has no array columns, so on a MySQL base a `match: "array"` pair needs a `json` `from` column holding a JSON array (see `join` under Relations). Column `type` values are the engine's own type names: PostgreSQL `udt_name`s, or MySQL's lowercased `DATA_TYPE` (`int`, `varchar`, `datetime`, `longtext`, ...).
 
 ### Scope
 
@@ -50,7 +55,7 @@ With no scope in the base, nothing in the UI mentions scope and nothing is filte
 | Property | Type | Notes |
 |---|---|---|
 | `table` (req) | string | table name, validated as an identifier at query time |
-| `dbSchema` | string | only `"public"` is accepted for now; anything else is an error |
+| `dbSchema` | string | on PostgreSQL only `"public"` is accepted for now; anything else is an error. On MySQL (`engine: "mysql"`) any `dbSchema` is an error: entities use the connection's database |
 | `label` (req) | string | shown in the picker and badges |
 | `description` | string | |
 | `kind` | `entity` \| `reference` \| `event` \| `history` \| `junction` \| `other` | hint |
@@ -70,7 +75,7 @@ A **computed field**: `name` (alias in results), `source` (JSONB column), `path`
 
 The record sheet reads some of these hints: `kind` and `timeline` (an `event`/`history` entity with a `timeline` is shown as a History timeline under its parent), `allowedValues` (shown as chips) and column `description` (the field name's hover title). `lookupKeys`, `sensitive` (no masking yet) and `unresolved` are validated and carried on the `Model`, but nothing in the UI reads them yet. Selectr works without any of them.
 
-Semantic checks on entities: `primaryKey`, `titleColumns`, `searchColumns`, `defaultSort.column`, `timeline` columns, `lookupKeys[].column`, `computedFields[].source` must all name existing columns of that entity; `dbSchema` must be `public`; `scoped` needs a scope and the scope column.
+Semantic checks on entities: `primaryKey`, `titleColumns`, `searchColumns`, `defaultSort.column`, `timeline` columns, `lookupKeys[].column`, `computedFields[].source` must all name existing columns of that entity; `dbSchema` must be `public` (and absent on a MySQL base); `scoped` needs a scope and the scope column.
 
 ### Relations
 
@@ -96,7 +101,7 @@ A relation is declared **once**; Selectr derives both directions (see "Relation 
 |---|---|
 | `id` (req) | must equal the id computed from the relation's shape (next section) and be unique |
 | `from`, `to` (req) | entity keys; must exist |
-| `join` (req) | non-empty array of pairs `{ from, to, match? }`: `from` is a column of the `from` entity, `to` a column of the `to` entity. `match: "array"` (the only allowed value) means the `from` column is an array containing the `to` value; the `from` column's type must end in `[]` |
+| `join` (req) | non-empty array of pairs `{ from, to, match? }`: `from` is a column of the `from` entity, `to` a column of the `to` entity. `match: "array"` (the only allowed value) means the `from` column is an array containing the `to` value. On PostgreSQL the `from` column's type must end in `[]`; on MySQL it must be `json` (a JSON array), else the error is `match "array" needs a json column on MySQL, but <from>.<col> has type <type>` |
 | `condition` | `null` or `{ side: "from"\|"to", column, equals }`: narrows one side to a constant (`equals` is a string, number or boolean); the column must exist on that side's entity |
 | `cardinality` (req) | `many_to_one`, `one_to_one`, `one_to_many`, `many_to_many`, read from the `from` side |
 | `name` (req) | label going from -> to |
@@ -107,7 +112,7 @@ A relation is declared **once**; Selectr derives both directions (see "Relation 
 
 **Join pairs are complete.** Every column needed to hit the right rows, including the scope column, must be listed in `join`; Selectr adds nothing implicitly (no partition-key copying, no index guessing). That is why most scoped relations start with `{ "from": "shop_id", "to": "shop_id" }`.
 
-Polymorphic relations are one relation per type value, using `condition` (`documents.entity_id[entity_type=dispute]->disputes`, see the id table below). Array relations (`evidence.document_ids->documents`) use `match: "array"` and are normally `many_to_many`.
+Polymorphic relations are one relation per type value, using `condition` (`documents.entity_id[entity_type=dispute]->disputes`, see the id table below). Array relations (`evidence.document_ids->documents`) use `match: "array"` and are normally `many_to_many`. On MySQL the array is a JSON array in a `json` column; comma-separated lists are not supported. Without a multi-valued index on that column, finding the rows whose array holds a value scans the table; a list step opened that way is held by the cost check like any other expensive list.
 
 ### The relation id rule
 

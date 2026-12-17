@@ -3,7 +3,7 @@
   "owner": { "name": "Daniel Mantilla" },
   "metadata": {
     "description": "Agent skills for Selectr",
-    "version": "1.0.2"
+    "version": "1.2.2"
   },
   "plugins": [
     {
@@ -11,7 +11,7 @@
       "description": "Generate or update a Selectr schema (v2 base plus review report) for a PostgreSQL database",
       "source": "./",
       "strict": false,
-      "version": "1.0.2",
+      "version": "1.2.2",
       "skills": ["./skills/selectr-schema"]
     }
   ]

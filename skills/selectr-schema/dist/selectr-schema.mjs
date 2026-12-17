@@ -65,10 +65,25 @@ var NUMERIC_TYPES = /* @__PURE__ */ new Set([
 	"int8",
 	"numeric",
 	"float4",
-	"float8"
+	"float8",
+	"tinyint",
+	"mediumint",
+	"double",
+	"float"
 ]);
 /** A numeric type, which Postgres compares with every other numeric type natively. */
 var isNumericType = (type) => NUMERIC_TYPES.has(canonicalType(type));
+var TEXT_TYPES = /* @__PURE__ */ new Set([
+	"text",
+	"varchar",
+	"bpchar",
+	"citext",
+	"tinytext",
+	"mediumtext",
+	"longtext"
+]);
+/** A text type of the engine, compared with typed text as it is. */
+var isTextType = (type, engine) => TEXT_TYPES.has(canonicalType(type)) || engine === "mysql" && type === "char";
 /** The same type once canonical, or two numeric types (`int4` and `int8` hold the same ids). */
 var compatibleTypes = (a, b) => canonicalType(a) === canonicalType(b) || isNumericType(a) && isNumericType(b);
 // node_modules/ajv/dist/compile/codegen/code.js
@@ -7015,6 +7030,7 @@ var base_schema_default = {
 		"$schema": { "type": "string" },
 		"format": { "const": "selectr-schema" },
 		"version": { "const": 2 },
+		"engine": { "enum": ["postgres", "mysql"] },
 		"name": {
 			"type": "string",
 			"minLength": 1
@@ -7616,15 +7632,24 @@ function relationId(rel, scope) {
 	return `${rel.from}.${colPart}${cond}->${rel.to}`;
 }
 var isArrayType = (type) => type.endsWith("[]");
+/**
+* Why the `from` column of a `match: "array"` pair can't hold the array, or null.
+* PostgreSQL needs an array type (`type[]`); MySQL has none and needs a `json` column.
+*/
+function arrayMatchProblem(engine, entity, column, type) {
+	if (engine === "mysql") return type === "json" ? null : `match "array" needs a json column on MySQL, but ${entity}.${column} has type ${type}`;
+	return isArrayType(type) ? null : `match "array" needs an array column, but ${entity}.${column} has type ${type}`;
+}
 /** `obj[key]` only when `key` is an own property: user-supplied keys like `constructor` must not hit the prototype. */
 function own(obj, key) {
 	return hasOwn(obj, key) ? obj[key] : void 0;
 }
 /**
 * Check a relation's endpoints, join columns and condition against a set of
-* entities. Shared by base validation and the overlay's `relations.add`.
+* entities of a base for `engine` (PostgreSQL unless given, as the generator
+* skill writes). Shared by base validation and the overlay's `relations.add`.
 */
-function relationRefProblems(r, entities, at) {
+function relationRefProblems(r, entities, at, engine = "postgres") {
 	const problems = [];
 	const err = (where, message) => problems.push({
 		level: "error",
@@ -7639,7 +7664,8 @@ function relationRefProblems(r, entities, at) {
 		const fromCol = from ? own(from.columns, p.from) : void 0;
 		if (from && !fromCol) err(`${at}.join[${j}].from`, `unknown column "${p.from}" on ${r.from}`);
 		if (to && !own(to.columns, p.to)) err(`${at}.join[${j}].to`, `unknown column "${p.to}" on ${r.to}`);
-		if (p.match === "array" && fromCol && !isArrayType(fromCol.type)) err(`${at}.join[${j}].match`, `match "array" needs an array column, but ${r.from}.${p.from} has type ${fromCol.type}`);
+		const arrayProblem = p.match === "array" && fromCol ? arrayMatchProblem(engine, r.from, p.from, fromCol.type) : null;
+		if (arrayProblem) err(`${at}.join[${j}].match`, arrayProblem);
 	});
 	if (r.condition) {
 		const side = r.condition.side === "from" ? from : to;
@@ -7661,6 +7687,8 @@ function semanticProblems(base) {
 		message
 	});
 	const scope = base.scope;
+	const engine = base.engine ?? "postgres";
+	const mysql = engine === "mysql";
 	if (scope?.entity && !own(base.entities, scope.entity)) err("scope.entity", `unknown scope entity "${scope.entity}"`);
 	for (const [key, ent] of Object.entries(base.entities)) {
 		const at = `entities.${key}`;
@@ -7670,7 +7698,8 @@ function semanticProblems(base) {
 				if (!colExists(c)) err(`${where}[${i}]`, `unknown column "${c}" on ${key}`);
 			});
 		};
-		if (ent.dbSchema !== void 0 && ent.dbSchema !== "public") err(`${at}.dbSchema`, "only the public database schema is supported for now");
+		if (mysql && ent.dbSchema !== void 0) err(`${at}.dbSchema`, "dbSchema is not supported on MySQL: entities use the connection's database");
+		else if (ent.dbSchema !== void 0 && ent.dbSchema !== "public") err(`${at}.dbSchema`, "only the public database schema is supported for now");
 		checkCols(`${at}.primaryKey`, ent.primaryKey);
 		checkCols(`${at}.titleColumns`, ent.titleColumns);
 		checkCols(`${at}.searchColumns`, ent.searchColumns);
@@ -7698,7 +7727,7 @@ function semanticProblems(base) {
 		if (r.id !== expected) err(`${at}.id`, `id should be "${expected}"`);
 		if (seenIds.has(r.id)) err(`${at}.id`, `duplicate relation id "${r.id}"`);
 		seenIds.add(r.id);
-		problems.push(...relationRefProblems(r, base.entities, at));
+		problems.push(...relationRefProblems(r, base.entities, at, engine));
 	});
 	(base.groups ?? []).forEach((g, i) => {
 		g.entities.forEach((e, j) => {
@@ -7756,12 +7785,6 @@ var SEARCH_CANDIDATES = [
 	"email",
 	"code"
 ];
-var TEXT_TYPES = /* @__PURE__ */ new Set([
-	"text",
-	"varchar",
-	"bpchar",
-	"citext"
-]);
 var MAX_TITLE_COLUMNS = 3;
 function humanize(snakeCase) {
 	const spaced = snakeCase.replace(/_/g, " ").trim();
@@ -7793,7 +7816,7 @@ function singularLabel(label) {
 function columnType(udtName) {
 	return udtName.startsWith("_") ? `${udtName.slice(1)}[]` : udtName;
 }
-function buildEntity(table, columns, primaryKey) {
+function buildEntity(engine, table, columns, primaryKey) {
 	const defs = {};
 	for (const c of columns) defs[c.column_name] = {
 		type: columnType(c.udt_name),
@@ -7811,7 +7834,7 @@ function buildEntity(table, columns, primaryKey) {
 		column: "created_at",
 		direction: "desc"
 	};
-	const searchColumns = SEARCH_CANDIDATES.filter((c) => c in defs && TEXT_TYPES.has(defs[c].type));
+	const searchColumns = SEARCH_CANDIDATES.filter((c) => c in defs && isTextType(defs[c].type, engine));
 	if (searchColumns.length > 0) entity.searchColumns = searchColumns;
 	return entity;
 }
@@ -7843,7 +7866,7 @@ function generateBase(input, now = /* @__PURE__ */ new Date()) {
 		columnsByTable.set(c.table_name, list);
 	}
 	const entities = {};
-	for (const t of input.tables) entities[t.table_name] = buildEntity(t.table_name, columnsByTable.get(t.table_name) ?? [], input.primaryKeys[t.table_name] ?? []);
+	for (const t of input.tables) entities[t.table_name] = buildEntity(input.engine, t.table_name, columnsByTable.get(t.table_name) ?? [], input.primaryKeys[t.table_name] ?? []);
 	const relations = [];
 	const seenIds = /* @__PURE__ */ new Set();
 	/** Relation id -> the source column the relation is named after (for inverseName disambiguation). */
@@ -7931,6 +7954,7 @@ function generateBase(input, now = /* @__PURE__ */ new Date()) {
 	return {
 		format: "selectr-schema",
 		version: 2,
+		...input.engine === "mysql" && { engine: "mysql" },
 		name: input.name,
 		generatedAt: now.toISOString(),
 		generator: {
@@ -12643,6 +12667,7 @@ function toGenerateInput(intro, name) {
 		target_column: fk.targetColumns[i]
 	})));
 	return {
+		engine: "postgres",
 		name,
 		tables,
 		columns,
@@ -13205,7 +13230,10 @@ function entryAt(root, path) {
 	return node;
 }
 // src/lib/model/virtual.ts
-/** Resolve relation `id` as a to-one hop leaving entity `from`, or say why it cannot be. */
+/**
+* Resolve relation `id` as a hop leaving entity `from`, or say why it cannot be. The to-one direction
+* wins (so a self-relation resolves only that way); otherwise the hop is to-many and marked `many`.
+*/
 function borrowStep(relations, from, id) {
 	const relation = hasOwn(relations, id) ? relations[id] : void 0;
 	if (!relation) return { error: `unknown relation "${id}"` };
@@ -13214,15 +13242,40 @@ function borrowStep(relations, from, id) {
 	if (relation.from === from && (cardinality === "many_to_one" || cardinality === "one_to_one")) return {
 		relation: id,
 		direction: "out",
-		target: relation.to
+		target: relation.to,
+		many: false
 	};
 	if (relation.to === from && (cardinality === "one_to_many" || cardinality === "one_to_one")) return {
 		relation: id,
 		direction: "in",
-		target: relation.from
+		target: relation.from,
+		many: false
 	};
-	if (relation.from === from || relation.to === from) return { error: `relation "${id}" is to-many from ${from}, so it would multiply rows` };
+	if (relation.from === from) return {
+		relation: id,
+		direction: "out",
+		target: relation.to,
+		many: true
+	};
+	if (relation.to === from) return {
+		relation: id,
+		direction: "in",
+		target: relation.from,
+		many: true
+	};
 	return { error: `relation "${id}" does not touch ${from}` };
+}
+/** Resolve each id of `via` with `borrowStep`, starting at entity `from`; the first step that can't be taken gives the error. */
+function borrowPath(relations, from, via) {
+	const steps = [];
+	let at = from;
+	for (const id of via) {
+		const step = borrowStep(relations, at, id);
+		if ("error" in step) return step;
+		steps.push(step);
+		at = step.target;
+	}
+	return { steps };
 }
 // src/lib/model/merge.ts
 /** Label of the group that collects virtual entities no group lists. */
@@ -13301,7 +13354,7 @@ function mergeModel(base, overlay, opts = {}) {
 	});
 	(ro?.add ?? []).forEach((r, i) => {
 		const at = `relations.add[${i}]`;
-		const found = relationRefProblems(r, entities, at);
+		const found = relationRefProblems(r, entities, at, base.engine ?? "postgres");
 		const expected = relationId(r, ids);
 		if (r.id !== expected) found.push({
 			level: "error",
@@ -13373,6 +13426,7 @@ function mergeModel(base, overlay, opts = {}) {
 		else if (overlay.scope.label !== void 0) scope.label = overlay.scope.label;
 	}
 	return {
+		engine: base.engine ?? "postgres",
 		name: base.name,
 		description: base.description,
 		scope,
@@ -13493,14 +13547,10 @@ function buildVirtualEntity(key, ve, isReal, entities, relations, at, warn) {
 		if (!/^[A-Za-z0-9_]+$/.test(b.as)) return `"${b.as}" is not a valid column name`;
 		if (taken.has(b.as)) return `"${b.as}" is already a field of ${key}`;
 		if (b.via.length === 0) return `borrow "${b.as}" needs at least one relation in via`;
-		const steps = [];
-		let from = ve.base;
-		for (const id of b.via) {
-			const step = borrowStep(relations, from, id);
-			if ("error" in step) return step.error;
-			steps.push(step);
-			from = step.target;
-		}
+		const path = borrowPath(relations, ve.base, b.via);
+		if ("error" in path) return path.error;
+		const { steps } = path;
+		const from = steps[steps.length - 1].target;
 		const target = entities[from];
 		if (!hasOwn(target.columns, b.column)) return `unknown column "${b.column}" on ${from}`;
 		columns[b.as] = {
@@ -13527,7 +13577,8 @@ function buildVirtualEntity(key, ve, isReal, entities, relations, at, warn) {
 		virtual: {
 			base: ve.base,
 			conditions: structuredClone(ve.conditions),
-			borrow
+			borrow,
+			repeatsRows: borrow.some((b) => b.steps.some((s) => s.many))
 		}
 	};
 	if (ve.fieldLayout) entity.fieldLayout = resolveFieldLayout(entity, ve.fieldLayout, `${at}.fieldLayout`, [

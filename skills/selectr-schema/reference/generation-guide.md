@@ -4,19 +4,21 @@ How to turn the draft into a full base (workflow step 3 of `SKILL.md`). The form
 
 Run `run validate <stem>.selectr-schema.json` after each batch of edits.
 
+The guide covers both engines. Where they differ it says so: the introspection's `engine` (`postgres` or `mysql`) tells you which applies, and the draft carries it into the base (`"engine": "mysql"`; a PostgreSQL base has none). A MySQL base never has a `dbSchema` on an entity: its entities live in the environment's database.
+
 ## Where the evidence is
 
 In `<stem>.selectr-introspection.json`:
 
 | Field | Tells you |
 |---|---|
-| `tables[].partitionKey` | partitioning, e.g. `HASH (shop_id)`: a scope candidate |
+| `tables[].partitionKey` | partitioning, e.g. `HASH (shop_id)` (on MySQL also written `HASH (col)`): a scope candidate |
 | `primaryKeys` | key columns in key order; a tenancy column usually leads |
 | `uniqueConstraints`, `indexes` (`unique: true`) | natural keys a relation can target; one-to-one sources |
 | `indexes` on `(x_type, x_id)` | a polymorphic pair |
 | `checks` | closed vocabularies, e.g. `CHECK (entity_type = ANY (ARRAY['dispute'::text, 'order'::text]))` |
 | `columns[].enumValues`, `columns[].comment`, `tables[].comment` | vocabularies and descriptions |
-| `columns[].udtName` starting `_` | an array column (the base writes its type as `uuid[]`) |
+| `columns[].udtName` starting `_` | an array column (the base writes its type as `uuid[]`). PostgreSQL only: MySQL has no array columns, and its `udtName` is the lowercased type name (`int`, `json`) |
 | `foreignKeys` | relations the draft already has |
 
 Then the code (associations, polymorphic declarations, enums, joins in queries) and the docs.
@@ -58,7 +60,7 @@ One relation per logical join, declared once from the side that holds the refere
 | Polymorphic | `<x>_type` + `<x>_id`, no foreign key, often indexed together | One relation per type value, with `"condition": { "side": "from", "column": "entity_type", "equals": "dispute" }` and the join on `entity_id` → `id` (plus the scope pair when the target's key includes it). Id: `documents.entity_id[entity_type=dispute]->disputes`. |
 | Constant on the target | a shared lookup table split by a category column | `condition` with `"side": "to"`, e.g. join `stage` → `code`, condition `{ "side": "to", "column": "category", "equals": "dispute_stage" }`. |
 | Natural key | source columns match a unique constraint or unique index of the target that is not its surrogate key; a partial unique index counts | Pairs on the business columns: `disputes.(network,reason_code)->reason_codes` with `network` → `network`, `reason_code` → `code`. Targets are usually `kind: "reference"`. With a partial index, say in `note` which rows it covers (`indexes[].predicate`). |
-| Array | column type ends `[]`, usually `<x>_ids` | `match: "array"` on that pair only, at most one array pair per relation, `cardinality: "many_to_many"`: `evidence.document_ids->documents`. |
+| Array | PostgreSQL: column type ends `[]`, usually `<x>_ids`. MySQL: a `json` column the code or docs say holds a JSON array of ids | `match: "array"` on that pair only, at most one array pair per relation, `cardinality: "many_to_many"`: `evidence.document_ids->documents`. On MySQL the `from` column must be of type `json` and hold an array (`[3, 7]` or `["3", "7"]`); validation rejects an array pair on any other column type. |
 | Self | a column pointing at its own table: `parent_<x>_id`, `merged_into_id` | `from` and `to` are the same entity, e.g. `orders.parent_order_id->orders`. Names must differ: `Parent order` / `Child orders`. |
 
 - **Polymorphic type values.** Write each value exactly as stored. Comparison is on text and case-sensitive, and some ORMs store a class name (`Dispute`), not a table name. Take the values from check constraints, enums, the code or the docs, and write one relation per value whose target is an entity here. Add the column to `unresolved` only when a documented value has no target entity, with a note naming that value.
@@ -188,7 +190,7 @@ For many entries, write a throwaway script outside the repository that reads the
 
 - [ ] `validate` reports 0 errors and exits 0 (warnings are fine).
 - [ ] Every join is written as its source declares it: no scope pair added where neither the source nor the target's key has it, and no draft guess left beside the documented join it duplicates.
-- [ ] Every array relation is `many_to_many` with exactly one `match: "array"` pair.
+- [ ] Every array relation is `many_to_many` with exactly one `match: "array"` pair (on MySQL, on a `json` column).
 - [ ] Every polymorphic type value you know has its own relation.
 - [ ] Names are plain words and distinct between relations that join the same two entities.
 - [ ] Every entity has a `label`, `titleColumns` and a group.

@@ -28,7 +28,7 @@ Every object in the base schema is closed: **unknown properties are errors** (`u
 
 ### Engine
 
-`engine` records which database engine the schema was written for: `"postgres"` or `"mysql"`. A base without it is a PostgreSQL schema, and the merged `Model` always carries it (`model.engine`, `"postgres"` by default). The generator skill writes PostgreSQL schemas only, so it never sets `engine`. MySQL has no array columns, so on a MySQL base a `match: "array"` pair needs a `json` `from` column holding a JSON array (see `join` under Relations). Column `type` values are the engine's own type names: PostgreSQL `udt_name`s, or MySQL's lowercased `DATA_TYPE` (`int`, `varchar`, `datetime`, `longtext`, ...).
+`engine` records which database engine the schema was written for: `"postgres"` or `"mysql"`. A base without it is a PostgreSQL schema, and the merged `Model` always carries it (`model.engine`, `"postgres"` by default). The generator skill sets `engine` from the environment it introspected: `draft` writes `"engine": "mysql"` for a MySQL introspection and leaves it out for PostgreSQL. MySQL has no array columns, so on a MySQL base a `match: "array"` pair needs a `json` `from` column holding a JSON array (see `join` under Relations). Column `type` values are the engine's own type names: PostgreSQL `udt_name`s, or MySQL's lowercased `DATA_TYPE` (`int`, `varchar`, `datetime`, `longtext`, ...).
 
 ### Scope
 

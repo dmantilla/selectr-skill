@@ -26,7 +26,7 @@ else
   root=$(cd "$here/../.." && pwd -P)
   # Assigned on its own so a failing find aborts instead of reading as "fresh".
   # All of src/lib, not just src/lib/model: the model imports its neighbours (colors.ts).
-  newer=$(find "$here/src" "$root/src/lib" "$here/build.config.ts" "$here/tsconfig.json" "$here/skill.json" "$root/package.json" \
+  newer=$(find "$here/src" "$here/../shared" "$root/src/lib" "$here/build.config.ts" "$here/tsconfig.json" "$here/skill.json" "$root/package.json" \
     -type f ! -name '*.test.ts' -newer "$bundle" -print -quit)
   [ -n "$newer" ] && stale=1
 fi

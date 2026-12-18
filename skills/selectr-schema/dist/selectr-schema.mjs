@@ -44,6 +44,63 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 	enumerable: true
 }) : target, mod));
 var __toCommonJS = (mod) => __hasOwnProp.call(mod, "module.exports") ? mod["module.exports"] : __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+// skills/shared/command.ts
+/**
+* A skill CLI's `main`: `--help` / `-h` prints the usage (the name, the version and every
+* command's usage line) and exits 0; a missing or unknown command prints it on stderr and
+* exits 2; otherwise the command runs and its exit code is returned.
+*/
+function cliMain(name, version, commands) {
+	const usage = () => {
+		return `${name} ${version}\n\nUsage: ${name} <command> [options]\n\nCommands:\n${Object.values(commands).map((c) => `  ${c.usage}`).join("\n")}`;
+	};
+	return async (argv) => {
+		const [command, ...args] = argv;
+		if (command === "--help" || command === "-h") {
+			console.log(usage());
+			return 0;
+		}
+		const found = command !== void 0 && Object.hasOwn(commands, command) ? commands[command] : void 0;
+		if (!found) {
+			console.error(usage());
+			return 2;
+		}
+		return found.run(args);
+	};
+}
+/** Runs `main` on the process's arguments and exits with its code, when `moduleUrl` (the caller's `import.meta.url`) is the script node started. */
+function runIfEntryPoint(moduleUrl, main) {
+	const entry = process.argv[1];
+	if (entry && moduleUrl === pathToFileURL(realpathSync(entry)).href) main(process.argv.slice(2)).then((code) => process.exit(code));
+}
+/** `raw` as an integer from 1 to `max` (no upper bound when omitted), or `fallback` when absent. Throws a message naming the option otherwise. */
+function positiveInteger(raw, name, fallback, max) {
+	if (raw === void 0) return fallback;
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < 1 || max !== void 0 && n > max) throw new Error(max === void 0 ? `${name} must be a positive integer` : `${name} must be an integer from 1 to ${max.toLocaleString("en-US")}`);
+	return n;
+}
+var DEFAULT_TIMEOUT_MS = 15e3;
+/** The `--timeout-ms` value (default 15000). Throws when it is not a positive integer. */
+function parseTimeoutMs(raw) {
+	return positiveInteger(raw, "--timeout-ms", DEFAULT_TIMEOUT_MS);
+}
+var OPTION_NAME = /'(--?[A-Za-z][A-Za-z0-9-]*)[' ]/;
+/**
+* A `parseArgs` failure as a usage error that never quotes an argument: node's own
+* messages do (`Unexpected argument 'postgres://u:pw@h/db'`). It names the option, when
+* the name is a plain option name, and is followed by the command's usage line.
+*/
+function argsError(e, usage) {
+	const code = e?.code;
+	const name = OPTION_NAME.exec(e instanceof Error ? e.message : "")?.[1];
+	let problem;
+	if (code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") problem = "Unexpected positional argument";
+	else if (code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") problem = name ? `Unknown option ${name}` : "Unknown option";
+	else if (code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE") problem = name ? `${name} is missing its value, or takes none` : "An option is missing its value, or takes none";
+	else problem = "Invalid arguments";
+	return `${problem}\nUsage: ${usage}`;
+}
 // src/lib/has-own.ts
 /** Whether `obj` has `key` as its own property (not inherited, so "constructor" or "__proto__" never match). */
 var hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -7969,32 +8026,7 @@ function generateBase(input, now = /* @__PURE__ */ new Date()) {
 		}]
 	};
 }
-// skills/selectr-schema/src/command.ts
-var DEFAULT_TIMEOUT_MS = 15e3;
-/** The `--timeout-ms` value (default 15000). Throws when it is not a positive integer. */
-function parseTimeoutMs(raw) {
-	if (raw === void 0) return DEFAULT_TIMEOUT_MS;
-	const ms = Number(raw);
-	if (!Number.isInteger(ms) || ms <= 0) throw new Error("--timeout-ms must be a positive integer");
-	return ms;
-}
-var OPTION_NAME = /'(--?[A-Za-z][A-Za-z0-9-]*)[' ]/;
-/**
-* A `parseArgs` failure as a usage error that never quotes an argument: node's own
-* messages do (`Unexpected argument 'postgres://u:pw@h/db'`). It names the option, when
-* the name is a plain option name, and is followed by the command's usage line.
-*/
-function argsError(e, usage) {
-	const code = e?.code;
-	const name = OPTION_NAME.exec(e instanceof Error ? e.message : "")?.[1];
-	let problem;
-	if (code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") problem = "Unexpected positional argument";
-	else if (code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") problem = name ? `Unknown option ${name}` : "Unknown option";
-	else if (code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE") problem = name ? `${name} is missing its value, or takes none` : "An option is missing its value, or takes none";
-	else problem = "Invalid arguments";
-	return `${problem}\nUsage: ${usage}`;
-}
-// skills/selectr-schema/src/connection.ts
+// skills/shared/connection.ts
 var errorMessage = (e) => e instanceof Error ? e.message : String(e);
 // skills/selectr-schema/src/files.ts
 /** The parsed JSON in `path`. Throws what readFileSync or JSON.parse throws. */
@@ -8046,7 +8078,7 @@ function readBase(path) {
 		throw e;
 	}
 }
-// skills/selectr-schema/src/db.ts
+// skills/shared/db.ts
 /** Quote an identifier for the engine. Identifiers come from the catalogue or the validated base only. */
 function quoteIdent(engine, name) {
 	const quote = engine === "mysql" ? "`" : "\"";
@@ -8065,11 +8097,10 @@ function scrubValues(engine, message) {
 	const scrubbed = message.replace(/"[\s\S]*"/, "\"…\"");
 	return engine === "mysql" ? scrubbed.replace(/'[\s\S]*'/, "'…'") : scrubbed;
 }
-// skills/selectr-schema/src/version.ts
-var SKILL_VERSION = { version: "1.3.0" }.version;
+// skills/shared/bridge.ts
 /** The app's identifier: its data folder's name. */
 var APP_ID = "com.ac.selectr";
-var NOT_RUNNING = `Selectr isn't running, or "Allow the schema skill to connect" is off. Open Selectr and turn it on in the connection panel.`;
+var NOT_RUNNING = `Selectr isn't running, or "Allow Selectr skills to connect" is off. Open Selectr and turn it on in the connection panel.`;
 var LOST = "Lost the connection to Selectr.";
 var UNEXPECTED = "Selectr sent a response this skill doesn't understand.";
 /** Selectr can't be reached, or refused the session. The message is for the human; the commands exit 2. */
@@ -8183,15 +8214,24 @@ var Channel = class Channel {
 		this.socket.destroy();
 	}
 };
-/** The response, or its `{ error: { code, message } }` as a `BridgeError` with the message scrubbed for `engine`. */
+/** The response, or its `{ error: { code, message } }` as a `BridgeError`, its message scrubbed for `engine` unless `engine` is null. */
 function unwrap(response, engine) {
 	const error = response.error;
 	if (error === void 0 || error === null) return response;
-	throw new BridgeError(typeof error.code === "string" ? error.code : "protocol", scrubValues(engine, String(error.message ?? UNEXPECTED)));
+	const code = typeof error.code === "string" ? error.code : "protocol";
+	const message = String(error.message ?? UNEXPECTED);
+	throw new BridgeError(code, engine === null ? message : scrubValues(engine, message));
 }
-function toRows(result) {
+function toTable(result) {
 	const { columns, rows } = result ?? {};
 	if (!Array.isArray(columns) || !Array.isArray(rows) || !rows.every(Array.isArray)) throw new BridgeError("protocol", UNEXPECTED);
+	return {
+		columns,
+		rows
+	};
+}
+function toRows(result) {
+	const { columns, rows } = toTable(result);
 	return rows.map((values) => Object.fromEntries(columns.map((c, i) => [c, values[i]])));
 }
 /** The exit-2 message for an `open` refusal. */
@@ -8204,7 +8244,7 @@ function openRefusal(e, environment) {
 	}
 }
 /**
-* A `Db` for the Selectr environment named exactly `environment`, through the app's bridge:
+* A session on the Selectr environment named exactly `environment`, through the app's bridge:
 * `hello` with the token from `bridge.json` in `selectrDir` (default: the app's data folder),
 * then `open`, which waits for the human to approve in Selectr (up to the app's 5 minutes; no
 * shorter limit here). Every failure to get there is a `BridgeUnavailableError`.
@@ -8213,7 +8253,7 @@ async function openBridge(opts) {
 	const platform = opts.platform ?? process.platform;
 	if (platform === "win32") throw new BridgeUnavailableError("The Selectr bridge isn't available on Windows.");
 	const dir = opts.selectrDir ?? defaultSelectrDir(platform, homedir());
-	const { environment, timeoutMs } = opts;
+	const { client, environment, timeoutMs } = opts;
 	const token = readToken(join(dir, "bridge.json"));
 	let channel;
 	try {
@@ -8223,22 +8263,24 @@ async function openBridge(opts) {
 	}
 	let engine;
 	let database;
+	let schemaFile;
+	const scrubFor = (e) => client.scrubErrors ? e : null;
 	try {
 		let hello;
 		try {
 			hello = unwrap(await channel.request({
 				type: "hello",
 				token,
-				protocol: 1,
-				client: `selectr-schema ${SKILL_VERSION}`
-			}, timeoutMs), "mysql");
+				protocol: client.protocol,
+				client: `${client.name} ${client.version}`
+			}, timeoutMs), scrubFor("mysql"));
 		} catch (e) {
-			if (e instanceof BridgeError && e.code === "unauthorized") throw new BridgeUnavailableError(`Selectr refused the bridge token: run the command again, and if it keeps failing turn "Allow the schema skill to connect" off and on in Selectr.`);
+			if (e instanceof BridgeError && e.code === "unauthorized") throw new BridgeUnavailableError(`Selectr refused the bridge token: run the command again, and if it keeps failing turn "Allow Selectr skills to connect" off and on in Selectr.`);
 			if (e instanceof BridgeError && e.code === "timeout") throw new BridgeUnavailableError(NOT_RUNNING);
 			throw e;
 		}
 		if (typeof hello.protocol !== "number") throw new BridgeError("protocol", UNEXPECTED);
-		if (hello.protocol !== 1) throw new BridgeUnavailableError(`This skill speaks bridge protocol 1 but Selectr speaks ${hello.protocol}: update ${hello.protocol > 1 ? "the skill" : "Selectr"}.`);
+		if (hello.protocol !== client.protocol) throw new BridgeUnavailableError(`This skill speaks bridge protocol ${client.protocol} but Selectr speaks ${hello.protocol}: update ${hello.protocol > client.protocol ? "the skill" : "Selectr"}.`);
 		console.error("Waiting for approval in Selectr…");
 		let info;
 		try {
@@ -8246,22 +8288,25 @@ async function openBridge(opts) {
 				type: "open",
 				environment,
 				timeoutMs
-			}), "mysql");
+			}), scrubFor("mysql"));
 		} catch (e) {
 			throw e instanceof BridgeError ? new BridgeUnavailableError(openRefusal(e, environment)) : e;
 		}
 		if (info.engine !== "postgres" && info.engine !== "mysql" || typeof info.database !== "string") throw new BridgeError("protocol", UNEXPECTED);
 		engine = info.engine;
 		database = info.database;
+		schemaFile = typeof info.schemaFile === "string" ? info.schemaFile : null;
 	} catch (e) {
 		channel.destroy();
 		if (e instanceof BridgeUnavailableError) throw e;
 		throw new BridgeUnavailableError(e instanceof Error ? e.message : UNEXPECTED);
 	}
 	const params = (p) => p ?? [];
+	const scrub = scrubFor(engine);
 	return {
 		engine,
 		database,
+		schemaFile,
 		async query(sql, p) {
 			return toRows(unwrap(await channel.request({
 				type: "query",
@@ -8269,7 +8314,23 @@ async function openBridge(opts) {
 				sql,
 				params: params(p),
 				timeoutMs
-			}), engine));
+			}), scrub));
+		},
+		async rawQuery(sql, { maxRows, maxCost }) {
+			const request = {
+				type: "query",
+				environment,
+				sql,
+				params: [],
+				timeoutMs,
+				maxRows,
+				...maxCost === void 0 ? {} : { maxCost }
+			};
+			const response = unwrap(await channel.request(request), scrub);
+			return {
+				...toTable(response),
+				truncated: response.truncated === true
+			};
 		},
 		async batch(queries) {
 			const response = unwrap(await channel.request({
@@ -8280,13 +8341,22 @@ async function openBridge(opts) {
 					params: params(q.params)
 				})),
 				timeoutMs
-			}), engine);
+			}), scrub);
 			if (!Array.isArray(response.results)) throw new BridgeError("protocol", UNEXPECTED);
 			return response.results.map(toRows);
 		},
 		end: () => channel.end()
 	};
 }
+// skills/selectr-schema/src/version.ts
+var SKILL_VERSION = { version: "1.3.1" }.version;
+/** How this skill introduces itself to the Selectr app: protocol 1, and error messages scrubbed of values. */
+var BRIDGE_CLIENT = {
+	name: "selectr-schema",
+	version: SKILL_VERSION,
+	protocol: 1,
+	scrubErrors: true
+};
 // skills/selectr-schema/src/introspect-mysql.ts
 var META_SQL = "SELECT DATABASE() AS `database`, VERSION() AS server_version";
 var TABLES_SQL$1 = `
@@ -8722,6 +8792,7 @@ var introspectCommand = {
 		let db;
 		try {
 			db = await openBridge({
+				client: BRIDGE_CLIENT,
 				environment,
 				timeoutMs,
 				selectrDir: parsed.values["selectr-dir"]
@@ -10136,6 +10207,7 @@ var verifyJoinsCommand = {
 		try {
 			if (relations.length > 0) {
 				db = await openBridge({
+					client: BRIDGE_CLIENT,
 					environment,
 					timeoutMs,
 					selectrDir: parsed.values["selectr-dir"]
@@ -10449,7 +10521,7 @@ function readableBase(json, problems) {
 }
 var USAGE = "review-checks <base> [--overlay <path>] [--introspection <introspection.json>] [--verify-report <report.json>] --out <review.md>   Write the mechanical half of the reviewer's report";
 // skills/selectr-schema/src/cli.ts
-var commands = {
+var main = cliMain("selectr-schema", SKILL_VERSION, {
 	draft: draftCommand,
 	introspect: introspectCommand,
 	"review-checks": {
@@ -10516,23 +10588,6 @@ var commands = {
 	},
 	validate: validateCommand,
 	"verify-joins": verifyJoinsCommand
-};
-function usage() {
-	return `selectr-schema ${SKILL_VERSION}\n\nUsage: selectr-schema <command> [options]\n\nCommands:\n${Object.values(commands).map((c) => `  ${c.usage}`).join("\n")}`;
-}
-async function main(argv) {
-	const [name, ...args] = argv;
-	if (name === "--help" || name === "-h") {
-		console.log(usage());
-		return 0;
-	}
-	const command = name !== void 0 && Object.hasOwn(commands, name) ? commands[name] : void 0;
-	if (!command) {
-		console.error(usage());
-		return 2;
-	}
-	return command.run(args);
-}
-var entry = process.argv[1];
-if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) main(process.argv.slice(2)).then((code) => process.exit(code));
+});
+runIfEntryPoint(import.meta.url, main);
 export { main };

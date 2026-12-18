@@ -3,7 +3,7 @@
   "owner": { "name": "Daniel Mantilla" },
   "metadata": {
     "description": "Agent skills for Selectr",
-    "version": "1.3.0"
+    "version": "1.3.1"
   },
   "plugins": [
     {
@@ -11,8 +11,16 @@
       "description": "Generate or update a Selectr schema (v2 base plus review report) for a PostgreSQL or MySQL database, through the Selectr app",
       "source": "./",
       "strict": false,
-      "version": "1.3.0",
+      "version": "1.3.1",
       "skills": ["./skills/selectr-schema"]
+    },
+    {
+      "name": "selectr-query",
+      "description": "Troubleshoot the data in a PostgreSQL or MySQL database saved in Selectr: read its schema and run capped, read-only SQL through the Selectr app",
+      "source": "./",
+      "strict": false,
+      "version": "1.0.0",
+      "skills": ["./skills/selectr-query"]
     }
   ]
 }

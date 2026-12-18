@@ -41,7 +41,7 @@ Find out where each input is, plus the output directory and stem, the schema's d
 
 1. **The live database, read-only, through the Selectr app.** The CLI sends its queries to the running Selectr app, which holds the saved connection and runs them in read-only transactions. You never see a URL, a host or a password. Ask the human to:
    1. open Selectr, with the environment saved in its connection panel;
-   2. switch on **Allow the schema skill to connect** in that panel (it is off by default);
+   2. switch on **Allow Selectr skills to connect** in that panel (it is off by default);
    3. tell you the environment's **exact name** as saved in Selectr (case and spaces count: `Tegra` is not `tegra `). Ask for it; never look it up yourself;
    4. approve the prompt Selectr shows when a command first opens that environment (for the first command, and again after the app restarts, the switch goes off, or the environment is saved or deleted in Selectr).
 
@@ -53,7 +53,7 @@ Find out where each input is, plus the output directory and stem, the schema's d
 
    | Message | What to tell the human |
    |---|---|
-   | `Selectr isn't running, or "Allow the schema skill to connect" is off.` | Open Selectr and turn on "Allow the schema skill to connect" in the connection panel. |
+   | `Selectr isn't running, or "Allow Selectr skills to connect" is off.` | Open Selectr and turn on "Allow Selectr skills to connect" in the connection panel. |
    | `Selectr refused the bridge token ...` | Run the command again; if it keeps failing, switch the option off and on in Selectr. |
    | `No saved Selectr environment is named "<name>" ...` | Check the exact name in Selectr (case and spaces matter). Do not list or guess names. |
    | `<n> saved Selectr environments are named "<name>"; rename one.` | Rename one of them in Selectr, then run again. |
